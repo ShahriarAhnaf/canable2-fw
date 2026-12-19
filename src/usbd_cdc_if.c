@@ -1,5 +1,6 @@
 #include "usbd_cdc_if.h"
 #include "slcan.h"
+#include "can.h"
 #include "system.h"
 #include "error.h"
 
@@ -9,6 +10,13 @@ static usbtx_buf_t txbuf = {0};
 static uint8_t tx_linbuf[TX_LINBUF_SIZE] = {0};
 static uint8_t slcan_str[SLCAN_MTU];
 static uint8_t slcan_str_index = 0;
+
+void cdc_drop_session(void)
+{
+    can_usb_reset();
+    rxbuf.tail = rxbuf.head;
+    slcan_str_index = 0;
+}
 
 
 // Externs

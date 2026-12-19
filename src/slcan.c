@@ -4,6 +4,7 @@
 
 #include "stm32g4xx_hal.h"
 #include <string.h>
+#include "printf.h"
 #include "can.h"
 #include "error.h"
 #include "slcan.h"
@@ -11,7 +12,10 @@
 
 
 // Private variables
+// Keep the SLCAN version format recognized by SlipStream. The suffix
+// in GIT_VERSION distinguishes the monitor-only and opt-in builds.
 char* fw_id = GIT_VERSION " " GIT_REMOTE "\r";
+
 
 
 // Private methods
@@ -133,6 +137,12 @@ int32_t slcan_parse_str(uint8_t *buf, uint8_t len)
     uint8_t frame_data[64] = {0};
 
 
+    if (!len)
+        return -1;
+    if (buf[0] == 'M' && (len != 2 || (buf[1] != '0' && buf[1] != '1'))) {
+        can_set_silent(1);
+        return -1;
+    }
     // Convert from ASCII (2nd character to end)
     for (uint8_t i = 1; i < len; i++)
     {

@@ -17,9 +17,33 @@ static FDCAN_HandleTypeDef can_handle;
 static uint32_t prescaler;
 static uint32_t data_prescaler;
 enum can_bus_state bus_state;
-static uint8_t can_autoretransmit = ENABLE;
+static uint8_t can_autoretransmit = DISABLE;
 static can_txbuf_t txqueue = {0};
 
+
+// Keep TXD recessive independently of the FDCAN controller.
+static volatile uint8_t monitor = 1;
+static volatile uint8_t reset_pending;
+
+static void tx_pin(uint8_t connect)
+{
+    GPIO_InitTypeDef pin = {0};
+    pin.Pin = GPIO_PIN_9;
+    pin.Mode = connect ? GPIO_MODE_AF_PP : GPIO_MODE_OUTPUT_PP;
+    pin.Pull = GPIO_PULLUP;
+    pin.Speed = GPIO_SPEED_FREQ_LOW;
+    pin.Alternate = GPIO_AF9_FDCAN1;
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_SET);
+    HAL_GPIO_Init(GPIOB, &pin);
+}
+
+// USB callback: disconnect first. Leave HAL stop to the main loop.
+void can_usb_reset(void)
+{
+    tx_pin(0);
+    monitor = 1;
+    reset_pending = 1;
+}
 
 // Initialize CAN peripheral settings, but don't actually start the peripheral
 void can_init(void)
@@ -28,6 +52,7 @@ void can_init(void)
     GPIO_InitTypeDef GPIO_InitStruct;
     __HAL_RCC_FDCAN_CLK_ENABLE();
     __HAL_RCC_GPIOB_CLK_ENABLE();
+    tx_pin(0);
     __HAL_RCC_GPIOC_CLK_ENABLE();
     __HAL_RCC_GPIOA_CLK_ENABLE();
 
@@ -50,7 +75,7 @@ void can_init(void)
 
     //PB8     ------> CAN_RX
     //PB9     ------> CAN_TX
-    GPIO_InitStruct.Pin = GPIO_PIN_8|GPIO_PIN_9;
+    GPIO_InitStruct.Pin = GPIO_PIN_8;
     GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
     GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
@@ -70,8 +95,8 @@ void can_init(void)
     filter.FilterActivation = ENABLE;*/
 
 
-    // default to 125 kbit/s
-    can_set_bitrate(CAN_BITRATE_125K);
+    // default to 500 kbit/s
+    can_set_bitrate(CAN_BITRATE_500K);
     can_set_data_bitrate(CAN_DATA_BITRATE_2M);
     can_handle.Instance = FDCAN1;
     bus_state = OFF_BUS;
@@ -81,7 +106,7 @@ void can_init(void)
 // Start the CAN peripheral
 void can_enable(void)
 {
-    if (bus_state == OFF_BUS)
+    if (bus_state == OFF_BUS && !reset_pending)
     {
         can_handle.Init.ClockDivider = FDCAN_CLOCK_DIV1; // 144Mhz
 //        can_handle.Init.FrameFormat = FDCAN_FRAME_CLASSIC;
@@ -89,7 +114,7 @@ void can_enable(void)
 
 
     	//can_handle.Init.Prescaler = prescaler;
-    	can_handle.Init.Mode = FDCAN_MODE_NORMAL;
+        can_handle.Init.Mode = monitor ? FDCAN_MODE_BUS_MONITORING : FDCAN_MODE_NORMAL;
     	can_handle.Init.AutoRetransmission = can_autoretransmit;
         can_handle.Init.TransmitPause = DISABLE; // emz
         can_handle.Init.ProtocolException = DISABLE; // emz
@@ -120,11 +145,16 @@ void can_enable(void)
         can_handle.Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
 
         
-        HAL_FDCAN_Init(&can_handle);
-
-        //HAL_CAN_ConfigFilter(&can_handle, &filter);
-
-        HAL_FDCAN_Start(&can_handle);
+        if (HAL_FDCAN_Init(&can_handle) != HAL_OK)
+            return;
+        if (!!(FDCAN1->CCCR & FDCAN_CCCR_MON) != monitor)
+            return;
+        if (HAL_FDCAN_Start(&can_handle) != HAL_OK)
+            return;
+#ifdef SLIPSTREAM_ALLOW_ACTIVE
+        if (!monitor)
+            tx_pin(1);
+#endif
         bus_state = ON_BUS;
 
         led_blue_on();
@@ -135,6 +165,10 @@ void can_enable(void)
 // Disable the CAN peripheral and go off-bus
 void can_disable(void)
 {
+    tx_pin(0);
+    monitor = 1;
+    can_autoretransmit = DISABLE;
+    txqueue.head = txqueue.tail = 0;
     if (bus_state == ON_BUS)
     {
         HAL_FDCAN_Stop(&can_handle);
@@ -226,13 +260,12 @@ void can_set_silent(uint8_t silent)
         // cannot set silent mode while on bus
         return;
     }
-    if (silent)
-    {
-    	can_handle.Init.Mode = FDCAN_MODE_BUS_MONITORING; // !!!?!?!
-    } else {
-    	can_handle.Init.Mode = FDCAN_MODE_NORMAL;
-    }
-
+#ifdef SLIPSTREAM_ALLOW_ACTIVE
+    monitor = silent || reset_pending;
+#else
+    (void)silent;
+    monitor = 1;
+#endif
     led_green_on();
 }
 
@@ -260,6 +293,9 @@ void can_set_autoretransmit(uint8_t autoretransmit)
 // Send a message on the CAN bus. Called from USB ISR.
 uint32_t can_tx(FDCAN_TxHeaderTypeDef *tx_msg_header, uint8_t* tx_msg_data)
 {
+    if (monitor || bus_state != ON_BUS || reset_pending) {
+        return HAL_ERROR;
+    }
 	// If when we increment the head we're going to hit the tail
 	// (if we're filling the last spot in the queue)
 	if( ((txqueue.head + 1) % TXQUEUE_LEN) == txqueue.tail)
@@ -294,6 +330,13 @@ uint32_t can_tx(FDCAN_TxHeaderTypeDef *tx_msg_header, uint8_t* tx_msg_data)
 // Process data from CAN tx/rx circular buffers
 void can_process(void)
 {
+    if (reset_pending) {
+        can_disable();
+        reset_pending = 0;
+    }
+    if (monitor || bus_state != ON_BUS) {
+        return;
+    }
 	while((txqueue.tail != txqueue.head) && (HAL_FDCAN_GetTxFifoFreeLevel(&can_handle) > 0))
 	{
 		uint32_t status;
