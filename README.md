@@ -1,6 +1,11 @@
-# CANable 2.0 Firmware
+# CANable 2.0 Firmware for SlipStream
 
 This repository contains sources for the slcan CANable 2.0 firmware. This firmware implements non-standard slcan commands to support CANFD messaging alongside a LAWICEL-style command set.
+
+Both images start with CAN closed at 500 kbit/s. Opening defaults to bus
+monitoring with PB9 held recessive. The opt-in image accepts an explicit
+`M0` before `O` for active use. The receive-only image keeps TX disconnected
+even after `M0`. Closing the channel resets the selection.
 
 ## Supported Commands
 
@@ -18,10 +23,10 @@ This repository contains sources for the slcan CANable 2.0 firmware. This firmwa
 - `S9` - Set nominal bitrate to 83.3k
 - `Y2` - Set data bitrate to 2M (CANFD only) (default)
 - `Y5` - Set data bitrate to 5M (CANFD only)
-- `M0` - Set mode to normal mode (default)
-- `M1` - Set mode to silent mode
-- `A0` - Disable automatic retransmission 
-- `A1` - Enable automatic retransmission (default)
+- `M0` - Request normal mode on the opt-in image
+- `M1` - Select silent mode (default)
+- `A0` - Disable automatic retransmission (default)
+- `A1` - Enable automatic retransmission
 - `tIIILDD...` - Transmit data frame (Standard ID) [ID, length, data]
 - `TIIIIIIIILDD...` - Transmit data frame (Extended ID) [ID, length, data]
 - `RIIIIIIIIL` - Transmit remote frame (Extended ID) [ID, length]
@@ -50,17 +55,16 @@ This firmware currently does not provide any ACK/NACK feedback for serial comman
 
 ## Building
 
-Firmware builds with GCC. Specifically, you will need gcc-arm-none-eabi, which
-is packaged for Windows, OS X, and Linux on
-[Launchpad](https://launchpad.net/gcc-arm-embedded/+download). Download for your
-system and add the `bin` folder to your PATH.
+Use Arm GNU Toolchain with `arm-none-eabi-gcc` on PATH. Run
+`sh build-monitor.sh` from the repository root. The results are in
+`build/rx` (receive only) and `build/opt` (explicit opt-in).
+The version string retains the upstream origin for existing SlipStream
+clients. Run `bash tests/run.sh` on macOS for the mock HAL tests.
 
-Your Linux distribution may also have a prebuilt package for `arm-none-eabi-gcc`, check your distro's repositories to see if a build exists. Simply compile by running `make`. 
-
-## Flashing with the Bootloader
-
-Plug in your CANable2 while pressing down the BOOT button. The blue LED should be dimly illuminated. Next, type `make flash` and your CANable will be updated to the latest firwmare. Unplug/replug the device after moving the boot jumper back, and your CANable will be up and running.
-
+See [the isolated bench procedure](BENCH.md) before connecting hardware.
+For the MKS board disconnect CAN and USB, fit only BOOT, then connect USB
+and verify the expected STM32 DFU device. Back up the installed application
+before any write. Verify readback before unplugging USB and removing BOOT.
 
 ## License
 
