@@ -69,3 +69,22 @@ before any write. Verify readback before unplugging USB and removing BOOT.
 ## License
 
 See LICENSE.md
+
+## Pyrite regression
+
+Run `bash tests/pyrite.sh` after building both images. Set `SIM` to the path
+of the Pyrite CLI if needed. The test uses a virtual STM32G431CB and a
+simulated USB CDC host. No physical adapter is accessed. Allow 550 ms of
+virtual time per case so the two startup LED blinks finish before checking
+the commands. Inspect `build/evidence` for traces and run records.
+
+| Case | USB selection | Expected controller and TX pin |
+| --- | --- | --- |
+| boot | No host | Closed, PB9 high |
+| default | O | Monitoring, PB9 high |
+| silent | M1 then O | Monitoring, PB9 high |
+| active | M0 then O | Normal, PB9 alternate function |
+| locked | M0 then O on rx1 | Monitoring, PB9 high |
+
+The checks cover control register writes, pin configuration and USB version
+replies. They do not measure bus ACKs, transceiver power-up or physical wiring.

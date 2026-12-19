@@ -1,4 +1,5 @@
 """Check the recorded CANable register writes and command-path entry points."""
+import json
 import re
 import sys
 from pathlib import Path
@@ -27,7 +28,8 @@ def check(name, log):
     need(modes and modes[-1] == (2 if active else 1), "unexpected PB9 mode")
     need(active or 2 not in modes, "TX alternate function selected")
     need(not writes(0x400064cc), "FDCAN TX requested")
-    for symbol in ("can_set_silent", "can_enable", "HAL_FDCAN_Start"):
+    need(hits("can_set_silent") == int(name not in ("boot", "default")), "mode selection")
+    for symbol in ("can_enable", "HAL_FDCAN_Start"):
         need(hits(symbol) == int(not boot), f"unexpected {symbol} count")
     cccr = writes(0x40006418)
     if boot:
@@ -35,9 +37,16 @@ def check(name, log):
     else:
         need(cccr and not cccr[-1] & 1, "no FDCAN start request")
         need(bool(cccr[-1] & 32) == (not active), "unexpected MON setting")
-    print(f"{name}: PASS")
+
 
 
 if __name__ == "__main__":
-    for case in ("boot", "silent", "active", "locked"):
+    for case in ("boot", "default", "silent", "active", "locked"):
         check(case, (Path(sys.argv[1]) / (case + ".log")).read_text())
+        if case != "boot":
+            reply = Path(sys.argv[1]) / case / "uart.jsonl"
+            text = "".join(json.loads(line)["text"] for line in reply.read_text().splitlines())
+            version = "rx1" if case == "locked" else "opt1"
+            if f"16e7497-{version} github.com/normaldotcom/canable2-fw.git" not in text:
+                raise SystemExit(f"{case}: missing firmware version over USB")
+        print(f"{case}: PASS")
