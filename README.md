@@ -72,9 +72,11 @@ See LICENSE.md
 
 ## Pyrite regression
 
+This optional test uses [Simantic](https://simantic.com/)'s Pyrite simulator
+to run the compiled firmware on a virtual STM32G431CB with a simulated USB CDC host.
+
 Run `bash tests/pyrite.sh` after building both images. Set `SIM` to the path
-of the Pyrite CLI if needed. The test uses a virtual STM32G431CB and a
-simulated USB CDC host. No physical adapter is accessed. Allow 550 ms of
+of the Pyrite CLI if needed. No physical adapter is accessed. Allow 550 ms of
 virtual time per case so the two startup LED blinks finish before checking
 the commands. Inspect `build/evidence` for traces and run records.
 
